@@ -1,4 +1,5 @@
 import os
+import re
 import asyncio
 import certifi
 import dns.resolver
@@ -24,8 +25,8 @@ except Exception:
 load_dotenv()
 
 # MongoDB connection variables
-MONGODB_URL = os.getenv("MONGODB_URL", "").strip()
-DATABASE_NAME = os.getenv("DATABASE_NAME", "studymate").strip()
+MONGODB_URL = re.sub(r"\s+", "", os.getenv("MONGODB_URL", ""))
+DATABASE_NAME = re.sub(r"\s+", "", os.getenv("DATABASE_NAME", "studymate")) or "studymate"
 
 # Global database connection objects
 db_client = None
