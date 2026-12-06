@@ -31,25 +31,54 @@ DATABASE_NAME = os.getenv("DATABASE_NAME", "studymate").strip()
 db_client = None
 db = None
 db_connected = False
+_client_loop = None
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    global db_client, db, db_connected
-    print("Connecting to MongoDB Atlas...")
+def get_database():
+    global db_client, db, _client_loop
+    if not MONGODB_URL:
+        return None
     try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if db_client is None or _client_loop is not loop:
         db_client = AsyncIOMotorClient(
             MONGODB_URL,
             tlsCAFile=certifi.where(),
-            serverSelectionTimeoutMS=3000,
-            connectTimeoutMS=3000
+            serverSelectionTimeoutMS=5000,
+            connectTimeoutMS=5000
         )
         db = db_client[DATABASE_NAME]
-        await asyncio.wait_for(db_client.admin.command('ping'), timeout=3.0)
+        _client_loop = loop
+    return db
+
+def get_db_or_503():
+    database = get_database()
+    if database is None:
+        raise HTTPException(status_code=503, detail="Database not configured (MONGODB_URL missing)")
+    return database
+
+async def check_db_connection() -> bool:
+    global db_connected
+    database = get_database()
+    if database is None:
+        db_connected = False
+        return False
+    try:
+        await asyncio.wait_for(db_client.admin.command('ping'), timeout=4.0)
         db_connected = True
-        print("[OK] Connected to MongoDB Atlas Cloud!")
+        return True
     except Exception as err:
         db_connected = False
         print(f"[WARNING] MongoDB Atlas Cloud is currently unreachable: {err}")
+        return False
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    print("Connecting to MongoDB Atlas...")
+    if await check_db_connection():
+        print("[OK] Connected to MongoDB Atlas Cloud!")
+    else:
         print("[INFO] Server is running in resilient mode. Database calls will retry on availability.")
     yield
     if db_client:
@@ -192,57 +221,58 @@ api_router = APIRouter()
 # --- System & Health ---
 @api_router.get("/health", tags=["System"])
 async def health_check():
+    connected = await check_db_connection()
     return {
         "status": "healthy",
-        "database": "connected" if db_connected else "disconnected (offline mode)",
+        "database": "connected" if connected else "disconnected (offline mode)",
     }
 
 # --- 1. TASKS ---
 @api_router.get("/tasks", tags=["Tasks"])
 async def get_tasks():
-    if db is None:
-        raise HTTPException(status_code=503, detail="Database not ready")
+    database = get_db_or_503()
     tasks = []
-    cursor = db["tasks"].find().sort("createdAt", -1)
+    cursor = database["tasks"].find().sort("createdAt", -1)
     async for document in cursor:
         tasks.append(task_helper(document))
     return tasks
 
 @api_router.post("/tasks", status_code=status.HTTP_201_CREATED, tags=["Tasks"])
 async def create_task(task: TaskModel):
-    if db is None:
-        raise HTTPException(status_code=503, detail="Database not ready")
+    database = get_db_or_503()
     task_dict = task.model_dump()
     task_dict["createdAt"] = datetime.now(timezone.utc)
-    result = await db["tasks"].insert_one(task_dict)
-    created = await db["tasks"].find_one({"_id": result.inserted_id})
+    result = await database["tasks"].insert_one(task_dict)
+    created = await database["tasks"].find_one({"_id": result.inserted_id})
     return task_helper(created)
 
 @api_router.put("/tasks/{task_id}", tags=["Tasks"])
 async def update_task(task_id: str, updates: TaskUpdateModel):
+    database = get_db_or_503()
     if not ObjectId.is_valid(task_id):
         raise HTTPException(status_code=400, detail="Invalid Task ID")
     update_data = {k: v for k, v in updates.model_dump().items() if v is not None}
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields provided for update")
-    result = await db["tasks"].update_one(
+    result = await database["tasks"].update_one(
         {"_id": ObjectId(task_id)},
         {"$set": update_data}
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Task not found")
-    updated = await db["tasks"].find_one({"_id": ObjectId(task_id)})
+    updated = await database["tasks"].find_one({"_id": ObjectId(task_id)})
     return task_helper(updated)
 
 @api_router.patch("/tasks/{task_id}/toggle", tags=["Tasks"])
 async def toggle_task(task_id: str):
+    database = get_db_or_503()
     if not ObjectId.is_valid(task_id):
         raise HTTPException(status_code=400, detail="Invalid Task ID")
-    task = await db["tasks"].find_one({"_id": ObjectId(task_id)})
+    task = await database["tasks"].find_one({"_id": ObjectId(task_id)})
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     new_status = not task.get("completed", False)
-    await db["tasks"].update_one(
+    await database["tasks"].update_one(
         {"_id": ObjectId(task_id)},
         {"$set": {"completed": new_status}}
     )
@@ -250,9 +280,10 @@ async def toggle_task(task_id: str):
 
 @api_router.delete("/tasks/{task_id}", tags=["Tasks"])
 async def delete_task(task_id: str):
+    database = get_db_or_503()
     if not ObjectId.is_valid(task_id):
         raise HTTPException(status_code=400, detail="Invalid Task ID")
-    result = await db["tasks"].delete_one({"_id": ObjectId(task_id)})
+    result = await database["tasks"].delete_one({"_id": ObjectId(task_id)})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Task not found")
     return {"message": "Task deleted successfully", "id": task_id}
@@ -260,45 +291,45 @@ async def delete_task(task_id: str):
 # --- 2. NOTES ---
 @api_router.get("/notes", tags=["Notes"])
 async def get_notes():
-    if db is None:
-        raise HTTPException(status_code=503, detail="Database not ready")
+    database = get_db_or_503()
     notes = []
-    cursor = db["notes"].find().sort("createdAt", -1)
+    cursor = database["notes"].find().sort("createdAt", -1)
     async for document in cursor:
         notes.append(note_helper(document))
     return notes
 
 @api_router.post("/notes", status_code=status.HTTP_201_CREATED, tags=["Notes"])
 async def create_note(note: NoteModel):
-    if db is None:
-        raise HTTPException(status_code=503, detail="Database not ready")
+    database = get_db_or_503()
     note_dict = note.model_dump()
     note_dict["createdAt"] = datetime.now(timezone.utc)
-    result = await db["notes"].insert_one(note_dict)
-    created = await db["notes"].find_one({"_id": result.inserted_id})
+    result = await database["notes"].insert_one(note_dict)
+    created = await database["notes"].find_one({"_id": result.inserted_id})
     return note_helper(created)
 
 @api_router.put("/notes/{note_id}", tags=["Notes"])
 async def update_note(note_id: str, updates: NoteUpdateModel):
+    database = get_db_or_503()
     if not ObjectId.is_valid(note_id):
         raise HTTPException(status_code=400, detail="Invalid Note ID")
     update_data = {k: v for k, v in updates.model_dump().items() if v is not None}
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields provided for update")
-    result = await db["notes"].update_one(
+    result = await database["notes"].update_one(
         {"_id": ObjectId(note_id)},
         {"$set": update_data}
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Note not found")
-    updated = await db["notes"].find_one({"_id": ObjectId(note_id)})
+    updated = await database["notes"].find_one({"_id": ObjectId(note_id)})
     return note_helper(updated)
 
 @api_router.delete("/notes/{note_id}", tags=["Notes"])
 async def delete_note(note_id: str):
+    database = get_db_or_503()
     if not ObjectId.is_valid(note_id):
         raise HTTPException(status_code=400, detail="Invalid Note ID")
-    result = await db["notes"].delete_one({"_id": ObjectId(note_id)})
+    result = await database["notes"].delete_one({"_id": ObjectId(note_id)})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Note not found")
     return {"message": "Note deleted successfully", "id": note_id}
@@ -306,29 +337,28 @@ async def delete_note(note_id: str):
 # --- 3. SUBJECTS ---
 @api_router.get("/subjects", tags=["Subjects"])
 async def get_subjects():
-    if db is None:
-        raise HTTPException(status_code=503, detail="Database not ready")
+    database = get_db_or_503()
     subjects = []
-    cursor = db["subjects"].find().sort("createdAt", 1)
+    cursor = database["subjects"].find().sort("createdAt", 1)
     async for document in cursor:
         subjects.append(subject_helper(document))
     return subjects
 
 @api_router.post("/subjects", status_code=status.HTTP_201_CREATED, tags=["Subjects"])
 async def create_subject(subject: SubjectModel):
-    if db is None:
-        raise HTTPException(status_code=503, detail="Database not ready")
+    database = get_db_or_503()
     sub_dict = subject.model_dump()
     sub_dict["createdAt"] = datetime.now(timezone.utc)
-    result = await db["subjects"].insert_one(sub_dict)
-    created = await db["subjects"].find_one({"_id": result.inserted_id})
+    result = await database["subjects"].insert_one(sub_dict)
+    created = await database["subjects"].find_one({"_id": result.inserted_id})
     return subject_helper(created)
 
 @api_router.delete("/subjects/{subject_id}", tags=["Subjects"])
 async def delete_subject(subject_id: str):
+    database = get_db_or_503()
     if not ObjectId.is_valid(subject_id):
         raise HTTPException(status_code=400, detail="Invalid Subject ID")
-    result = await db["subjects"].delete_one({"_id": ObjectId(subject_id)})
+    result = await database["subjects"].delete_one({"_id": ObjectId(subject_id)})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Subject not found")
     return {"message": "Subject deleted successfully", "id": subject_id}
@@ -336,45 +366,45 @@ async def delete_subject(subject_id: str):
 # --- 4. SCHEDULE ---
 @api_router.get("/schedule", tags=["Schedule"])
 async def get_schedule():
-    if db is None:
-        raise HTTPException(status_code=503, detail="Database not ready")
+    database = get_db_or_503()
     schedule = []
-    cursor = db["schedule"].find().sort("date", 1)
+    cursor = database["schedule"].find().sort("date", 1)
     async for document in cursor:
         schedule.append(schedule_helper(document))
     return schedule
 
 @api_router.post("/schedule", status_code=status.HTTP_201_CREATED, tags=["Schedule"])
 async def create_schedule(item: ScheduleModel):
-    if db is None:
-        raise HTTPException(status_code=503, detail="Database not ready")
+    database = get_db_or_503()
     item_dict = item.model_dump()
     item_dict["createdAt"] = datetime.now(timezone.utc)
-    result = await db["schedule"].insert_one(item_dict)
-    created = await db["schedule"].find_one({"_id": result.inserted_id})
+    result = await database["schedule"].insert_one(item_dict)
+    created = await database["schedule"].find_one({"_id": result.inserted_id})
     return schedule_helper(created)
 
 @api_router.put("/schedule/{schedule_id}", tags=["Schedule"])
 async def update_schedule(schedule_id: str, updates: ScheduleUpdateModel):
+    database = get_db_or_503()
     if not ObjectId.is_valid(schedule_id):
         raise HTTPException(status_code=400, detail="Invalid Schedule ID")
     update_data = {k: v for k, v in updates.model_dump().items() if v is not None}
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields provided for update")
-    result = await db["schedule"].update_one(
+    result = await database["schedule"].update_one(
         {"_id": ObjectId(schedule_id)},
         {"$set": update_data}
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Schedule entry not found")
-    updated = await db["schedule"].find_one({"_id": ObjectId(schedule_id)})
+    updated = await database["schedule"].find_one({"_id": ObjectId(schedule_id)})
     return schedule_helper(updated)
 
 @api_router.delete("/schedule/{schedule_id}", tags=["Schedule"])
 async def delete_schedule(schedule_id: str):
+    database = get_db_or_503()
     if not ObjectId.is_valid(schedule_id):
         raise HTTPException(status_code=400, detail="Invalid Schedule ID")
-    result = await db["schedule"].delete_one({"_id": ObjectId(schedule_id)})
+    result = await database["schedule"].delete_one({"_id": ObjectId(schedule_id)})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Schedule entry not found")
     return {"message": "Schedule entry deleted successfully", "id": schedule_id}
@@ -382,39 +412,35 @@ async def delete_schedule(schedule_id: str):
 # --- 5. STUDY SESSIONS ---
 @api_router.get("/sessions", tags=["Sessions"])
 async def get_sessions_count():
-    if db is None:
-        raise HTTPException(status_code=503, detail="Database not ready")
-    count = await db["sessions"].count_documents({})
+    database = get_db_or_503()
+    count = await database["sessions"].count_documents({})
     return {"sessions": count}
 
 @api_router.post("/sessions", status_code=status.HTTP_201_CREATED, tags=["Sessions"])
 async def record_session():
-    if db is None:
-        raise HTTPException(status_code=503, detail="Database not ready")
+    database = get_db_or_503()
     new_session = {"completedAt": datetime.now(timezone.utc)}
-    await db["sessions"].insert_one(new_session)
-    count = await db["sessions"].count_documents({})
+    await database["sessions"].insert_one(new_session)
+    count = await database["sessions"].count_documents({})
     return {"sessions": count, "message": "Session recorded successfully"}
 
 # --- 6. FEEDBACK ---
 @api_router.get("/feedback", tags=["Feedback"])
 async def get_feedback():
-    if db is None:
-        raise HTTPException(status_code=503, detail="Database not ready")
+    database = get_db_or_503()
     feedbacks = []
-    cursor = db["feedbacks"].find().sort("createdAt", -1)
+    cursor = database["feedbacks"].find().sort("createdAt", -1)
     async for document in cursor:
         feedbacks.append(feedback_helper(document))
     return feedbacks
 
 @api_router.post("/feedback", status_code=status.HTTP_201_CREATED, tags=["Feedback"])
 async def create_feedback(item: FeedbackModel):
-    if db is None:
-        raise HTTPException(status_code=503, detail="Database not ready")
+    database = get_db_or_503()
     item_dict = item.model_dump()
     item_dict["createdAt"] = datetime.now(timezone.utc)
-    result = await db["feedbacks"].insert_one(item_dict)
-    created = await db["feedbacks"].find_one({"_id": result.inserted_id})
+    result = await database["feedbacks"].insert_one(item_dict)
+    created = await database["feedbacks"].find_one({"_id": result.inserted_id})
     return feedback_helper(created)
 
 # Mount router on both /api (standard) and / (fallback for VITE_API_URL pointing to domain root)
@@ -423,10 +449,11 @@ app.include_router(api_router)
 
 @app.get("/", tags=["System"])
 async def root():
+    connected = await check_db_connection()
     return {
         "status": "online",
         "system": "Study Mate API",
         "database": "MongoDB Atlas Cloud",
-        "database_connected": db_connected,
+        "database_connected": connected,
         "docs": "/docs"
     }
