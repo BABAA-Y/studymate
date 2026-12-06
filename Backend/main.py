@@ -31,6 +31,7 @@ DATABASE_NAME = os.getenv("DATABASE_NAME", "studymate").strip()
 db_client = None
 db = None
 db_connected = False
+last_db_error = None
 _client_loop = None
 
 def get_database():
@@ -59,17 +60,20 @@ def get_db_or_503():
     return database
 
 async def check_db_connection() -> bool:
-    global db_connected
+    global db_connected, last_db_error
     database = get_database()
     if database is None:
         db_connected = False
+        last_db_error = "MONGODB_URL is empty or not set"
         return False
     try:
         await asyncio.wait_for(db_client.admin.command('ping'), timeout=4.0)
         db_connected = True
+        last_db_error = None
         return True
     except Exception as err:
         db_connected = False
+        last_db_error = f"{type(err).__name__}: {err}"
         print(f"[WARNING] MongoDB Atlas Cloud is currently unreachable: {err}")
         return False
 
@@ -222,10 +226,13 @@ api_router = APIRouter()
 @api_router.get("/health", tags=["System"])
 async def health_check():
     connected = await check_db_connection()
-    return {
+    res = {
         "status": "healthy",
         "database": "connected" if connected else "disconnected (offline mode)",
     }
+    if not connected and last_db_error:
+        res["detail"] = last_db_error
+    return res
 
 # --- 1. TASKS ---
 @api_router.get("/tasks", tags=["Tasks"])
