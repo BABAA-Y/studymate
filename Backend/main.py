@@ -256,6 +256,13 @@ async def health_check():
         res["detail"] = last_db_error
     return res
 
+@api_router.delete("/reset", tags=["System"])
+async def reset_all_data():
+    database = get_db_or_503()
+    for col in ["tasks", "notes", "subjects", "schedule", "sessions", "feedbacks"]:
+        await database[col].delete_many({})
+    return {"message": "All backend data wiped successfully"}
+
 # --- 1. TASKS ---
 @api_router.get("/tasks", tags=["Tasks"])
 async def get_tasks():

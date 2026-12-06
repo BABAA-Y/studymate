@@ -364,6 +364,23 @@ export function StudyProvider({ children }) {
   }
 
   // =========================
+  // FULL RESET (FRONTEND + BACKEND)
+  // =========================
+  async function resetAllData() {
+    setTasks([]);
+    setNotes([]);
+    setSubjects([]);
+    setSchedule([]);
+    setSessions(0);
+
+    try {
+      await api.resetAllData();
+    } catch {
+      // local fallback if offline
+    }
+  }
+
+  // =========================
   // CLOUD SYNC & STATUS
   // =========================
   const [isCloudConnected, setIsCloudConnected] = useState(false);
@@ -492,6 +509,9 @@ export function StudyProvider({ children }) {
 
         // Feedback
         sendFeedback,
+
+        // Reset
+        resetAllData,
 
         // Theme
         theme,

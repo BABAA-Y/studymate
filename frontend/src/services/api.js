@@ -24,6 +24,7 @@ async function request(endpoint, options = {}) {
 export const api = {
   // SYSTEM
   getHealth: () => request("/health"),
+  resetAllData: () => request("/reset", { method: "DELETE" }),
 
   // TASKS
   getTasks: () => request("/tasks"),

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useStudy } from "../context/studycontext";
 
 function Settings() {
-  const { theme, setTheme } = useStudy();
+  const { theme, setTheme, resetAllData } = useStudy();
 
   // Settings State
   const [taskReminders, setTaskReminders] = useState(
@@ -30,6 +30,7 @@ function Settings() {
   // Modals state
   const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
   const [deleteConfirmationText, setDeleteConfirmationText] = useState("");
+  const [isResetting, setIsResetting] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
 
   function showToast(msg) {
@@ -87,10 +88,15 @@ function Settings() {
     showToast("Data exported successfully!");
   }
 
-  function handleDeleteAccount() {
-    if (deleteConfirmationText.trim().toUpperCase() !== "DELETE") {
+  async function handleDeleteAccount() {
+    if (deleteConfirmationText.trim().toUpperCase() !== "DELETE" || isResetting) {
       return;
     }
+
+    setIsResetting(true);
+
+    // Wipe backend MongoDB data & context state
+    await resetAllData();
 
     // Completely wipe all local study mate records
     const keysToRemove = [
@@ -112,6 +118,7 @@ function Settings() {
     ];
 
     keysToRemove.forEach((key) => localStorage.removeItem(key));
+    setIsResetting(false);
     setShowDeleteAccountModal(false);
 
     window.location.href = "/";
@@ -708,7 +715,7 @@ function Settings() {
 
             <h3 className="text-xl font-bold text-red-400 mb-2">Delete Account & Wipe All Data</h3>
             <p className="text-sm text-zinc-300 leading-relaxed mb-4">
-              This action is <strong className="text-white">permanent and irreversible</strong>. All study tasks, notes, subjects, schedules, and custom settings will be completely deleted from this device.
+              This action is <strong className="text-white">permanent and irreversible</strong>. All study tasks, notes, subjects, schedules, and custom settings will be completely deleted from both this device and your cloud database.
             </p>
 
             <div className="mb-6 p-4 rounded-xl bg-black border border-zinc-800">
@@ -734,10 +741,10 @@ function Settings() {
               </button>
               <button
                 onClick={handleDeleteAccount}
-                disabled={deleteConfirmationText.trim().toUpperCase() !== "DELETE"}
+                disabled={deleteConfirmationText.trim().toUpperCase() !== "DELETE" || isResetting}
                 className="px-5 py-2.5 rounded-xl bg-red-600 text-white text-sm font-semibold hover:bg-red-500 disabled:opacity-30 disabled:cursor-not-allowed transition"
               >
-                Delete Account
+                {isResetting ? "Wiping All Data..." : "Delete Account"}
               </button>
             </div>
           </div>
