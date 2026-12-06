@@ -1,6 +1,29 @@
-function ScheduleCard({ session, onDelete }) {
+import { useNavigate } from "react-router-dom";
+import { timeToMinutes } from "../utils/scheduleGenerator";
+
+function ScheduleCard({ session, onToggle, onDelete }) {
+  const navigate = useNavigate();
   const isToday =
     session.date === new Date().toLocaleDateString("en-CA");
+  const isCompleted = Boolean(session.completed);
+
+  const durationMinutes = Math.max(
+    1,
+    Math.min(
+      120,
+      timeToMinutes(session.endTime) - timeToMinutes(session.startTime) || 25
+    )
+  );
+
+  function handleFocusNow() {
+    navigate("/timer", {
+      state: {
+        duration: durationMinutes,
+        subject: session.subject,
+        title: session.title,
+      },
+    });
+  }
 
   return (
     <div
@@ -28,6 +51,32 @@ function ScheduleCard({ session, onDelete }) {
       <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-5">
         {/* Left */}
         <div className="flex items-center gap-4 min-w-0">
+          {/* Completion toggle */}
+          {onToggle && (
+            <button
+              type="button"
+              onClick={() => onToggle(session.id)}
+              aria-label={isCompleted ? "Mark session incomplete" : "Mark session complete"}
+              className={`relative w-6 h-6 shrink-0 rounded-full border-2 flex items-center justify-center transition-all duration-300 ${
+                isCompleted
+                  ? "bg-green-500 border-green-500 text-black scale-105"
+                  : "border-zinc-600 text-transparent hover:border-white hover:scale-110"
+              }`}
+            >
+              {isCompleted && (
+                <svg
+                  className="w-3.5 h-3.5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 12l4 4L19 6" />
+                </svg>
+              )}
+            </button>
+          )}
+
           {/* Time block */}
           <div className="w-16 h-16 shrink-0 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-col items-center justify-center transition-all duration-300 group-hover:scale-105 group-hover:border-zinc-700 shadow-inner">
             <span className="text-sm font-bold font-mono text-white">
@@ -42,7 +91,11 @@ function ScheduleCard({ session, onDelete }) {
           {/* Session info */}
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h3 className="font-semibold text-lg truncate text-white">
+              <h3
+                className={`font-semibold text-lg truncate transition-colors ${
+                  isCompleted ? "line-through text-zinc-500" : "text-white"
+                }`}
+              >
                 {session.title}
               </h3>
 
@@ -75,7 +128,24 @@ function ScheduleCard({ session, onDelete }) {
         </div>
 
         {/* Right */}
-        <div className="flex items-center gap-5 shrink-0">
+        <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+          {/* Focus Now Button */}
+          {!isCompleted && (
+            <button
+              type="button"
+              onClick={handleFocusNow}
+              title={`Start ${durationMinutes}m focus session`}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all hover:scale-105 active:scale-95 ${
+                isToday
+                  ? "bg-white text-black hover:bg-zinc-200 shadow-md"
+                  : "bg-zinc-950 border border-zinc-800 text-zinc-300 hover:border-zinc-600 hover:text-white"
+              }`}
+            >
+              <span>▶</span>
+              <span>Focus ({durationMinutes}m)</span>
+            </button>
+          )}
+
           {/* Time range */}
           <div className="hidden sm:block text-right">
             <p className="text-xs text-zinc-500 uppercase tracking-wider font-semibold">

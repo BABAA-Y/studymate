@@ -6,19 +6,28 @@ function Subjects() {
   const {
     subjects,
     addSubject,
+    updateSubject,
     deleteSubject,
     tasks,
   } = useStudy();
 
   const [newSubject, setNewSubject] = useState("");
+  const [difficulty, setDifficulty] = useState("Medium");
+  const [examDate, setExamDate] = useState("");
 
   function handleSubmit(e) {
     e.preventDefault();
 
     if (!newSubject.trim()) return;
 
-    addSubject(newSubject.trim());
+    addSubject({
+      name: newSubject.trim(),
+      difficulty,
+      examDate: examDate || null,
+    });
     setNewSubject("");
+    setDifficulty("Medium");
+    setExamDate("");
   }
 
   function handleDelete(id) {
@@ -234,21 +243,41 @@ function Subjects() {
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
           <input
             type="text"
             placeholder="Enter subject name (e.g. Mathematics, Machine Learning)..."
             value={newSubject}
             onChange={(e) => setNewSubject(e.target.value)}
-            className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3.5 outline-none text-white placeholder:text-zinc-600 focus:border-zinc-500 transition"
+            className="md:col-span-6 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3.5 outline-none text-white placeholder:text-zinc-600 focus:border-zinc-500 transition"
+          />
+
+          <select
+            value={difficulty}
+            onChange={(e) => setDifficulty(e.target.value)}
+            aria-label="Subject difficulty"
+            className="md:col-span-2 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-3.5 outline-none text-white focus:border-zinc-500 transition cursor-pointer"
+          >
+            <option value="Easy">Easy</option>
+            <option value="Medium">Medium</option>
+            <option value="Hard">Hard</option>
+          </select>
+
+          <input
+            type="date"
+            value={examDate}
+            onChange={(e) => setExamDate(e.target.value)}
+            title="Optional Exam Date"
+            aria-label="Optional Exam Date"
+            className="md:col-span-2 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-3.5 outline-none text-white focus:border-zinc-500 transition cursor-pointer"
           />
 
           <button
             type="submit"
-            className="px-7 py-3.5 bg-white text-black rounded-xl font-semibold hover:bg-zinc-200 hover:scale-[1.02] active:scale-[0.98] transition-all shadow-md flex items-center justify-center gap-2 shrink-0"
+            className="md:col-span-2 px-5 py-3.5 bg-white text-black rounded-xl font-semibold hover:bg-zinc-200 hover:scale-[1.02] active:scale-[0.98] transition-all shadow-md flex items-center justify-center gap-2 shrink-0"
           >
             <span className="text-lg font-bold">+</span>
-            <span>Add Subject</span>
+            <span>Add</span>
           </button>
         </div>
       </form>
@@ -306,6 +335,7 @@ function Subjects() {
               <SubjectCard
                 key={subject.id}
                 subject={subject}
+                onUpdate={updateSubject}
                 onDelete={handleDelete}
               />
             ))}

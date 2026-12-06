@@ -1,15 +1,31 @@
 import { useState } from "react";
 import ScheduleCard from "../components/schedulecard";
+import ScheduleGeneratorModal from "../components/ScheduleGeneratorModal";
 import { useStudy } from "../context/studycontext";
+import { computeMissedTodayRebalance } from "../utils/scheduleGenerator";
 
 function Schedule() {
-  const { schedule, addSchedule, deleteSchedule, subjects } = useStudy();
+  const {
+    schedule,
+    addSchedule,
+    updateSchedule,
+    toggleSchedule,
+    deleteSchedule,
+    subjects,
+  } = useStudy();
 
   const [title, setTitle] = useState("");
   const [subject, setSubject] = useState("");
   const [date, setDate] = useState("");
   const [startTime, setStartTime] = useState("");
   const [endTime, setEndTime] = useState("");
+  const [isGeneratorOpen, setIsGeneratorOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState("");
+
+  function showToast(msg) {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(""), 3500);
+  }
 
   function handleSubmit(e) {
     e.preventDefault();
@@ -49,8 +65,39 @@ function Schedule() {
     (item) => item.date === today
   ).length;
 
+  const missedTodayCount = schedule.filter(
+    (item) => item.date === today && !item.completed
+  ).length;
+
+  async function handleRebalanceToday() {
+    const updates = computeMissedTodayRebalance({ schedule });
+    if (updates.length === 0) {
+      showToast("No open slots available in the next 6 days.");
+      return;
+    }
+    await Promise.all(updates.map((u) => updateSchedule(u.id, u.updates)));
+    showToast(`Rebalanced ${updates.length} session(s) into upcoming open slots.`);
+  }
+
   return (
     <div className="max-w-6xl mx-auto relative">
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="fixed bottom-6 right-6 z-50 bg-white text-black px-5 py-3 rounded-2xl shadow-2xl font-medium text-sm flex items-center gap-2 border border-zinc-200 animate-bounce">
+          <span>✓</span>
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
+      {/* Smart Schedule Generator Modal */}
+      <ScheduleGeneratorModal
+        isOpen={isGeneratorOpen}
+        onClose={() => setIsGeneratorOpen(false)}
+        onApplied={(count) =>
+          showToast(`Generated and saved ${count} study blocks!`)
+        }
+      />
+
       {/* Background Ambient Glow */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-96 h-96 bg-white/[0.03] rounded-full blur-3xl pointer-events-none animate-pulse" />
 
@@ -74,6 +121,28 @@ function Schedule() {
           <p className="mt-3 text-zinc-400 text-base max-w-xl">
             Plan your study sessions, stay consistent, and allocate dedicated focus blocks.
           </p>
+
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setIsGeneratorOpen(true)}
+              className="px-5 py-2.5 rounded-xl bg-white text-black text-sm font-semibold hover:bg-zinc-200 hover:scale-[1.02] active:scale-[0.98] transition-all shadow-lg flex items-center gap-2"
+            >
+              <span>✦</span>
+              <span>Auto-Generate Schedule</span>
+            </button>
+
+            {missedTodayCount > 0 && (
+              <button
+                type="button"
+                onClick={handleRebalanceToday}
+                className="px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-semibold text-amber-400 hover:border-amber-500/50 hover:bg-zinc-950 transition-all flex items-center gap-2"
+              >
+                <span>↻</span>
+                <span>Missed Today? Rebalance ({missedTodayCount})</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Schedule count */}
@@ -345,6 +414,7 @@ function Schedule() {
               <ScheduleCard
                 key={session.id}
                 session={session}
+                onToggle={toggleSchedule}
                 onDelete={handleDelete}
               />
             ))}

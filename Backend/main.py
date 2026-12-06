@@ -165,6 +165,15 @@ class SubjectModel(BaseModel):
     name: str = Field(..., min_length=1)
     tasks: int = 0
     progress: int = 0
+    difficulty: str = "Medium"
+    examDate: Optional[str] = None
+
+class SubjectUpdateModel(BaseModel):
+    name: Optional[str] = None
+    tasks: Optional[int] = None
+    progress: Optional[int] = None
+    difficulty: Optional[str] = None
+    examDate: Optional[str] = None
 
 def subject_helper(subject) -> dict:
     return {
@@ -172,6 +181,8 @@ def subject_helper(subject) -> dict:
         "name": subject.get("name", ""),
         "tasks": subject.get("tasks", 0),
         "progress": subject.get("progress", 0),
+        "difficulty": subject.get("difficulty", "Medium"),
+        "examDate": subject.get("examDate"),
     }
 
 # 4. SCHEDULE
@@ -181,6 +192,8 @@ class ScheduleModel(BaseModel):
     date: str
     startTime: str
     endTime: str
+    completed: bool = False
+    isGenerated: bool = False
 
 class ScheduleUpdateModel(BaseModel):
     title: Optional[str] = None
@@ -188,6 +201,12 @@ class ScheduleUpdateModel(BaseModel):
     date: Optional[str] = None
     startTime: Optional[str] = None
     endTime: Optional[str] = None
+    completed: Optional[bool] = None
+    isGenerated: Optional[bool] = None
+
+class ScheduleBulkModel(BaseModel):
+    items: List[ScheduleModel]
+    replaceDates: Optional[List[str]] = None
 
 def schedule_helper(item) -> dict:
     return {
@@ -197,6 +216,8 @@ def schedule_helper(item) -> dict:
         "date": item.get("date", ""),
         "startTime": item.get("startTime", ""),
         "endTime": item.get("endTime", ""),
+        "completed": item.get("completed", False),
+        "isGenerated": item.get("isGenerated", False),
     }
 
 # 5. FEEDBACK
@@ -361,6 +382,23 @@ async def create_subject(subject: SubjectModel):
     created = await database["subjects"].find_one({"_id": result.inserted_id})
     return subject_helper(created)
 
+@api_router.put("/subjects/{subject_id}", tags=["Subjects"])
+async def update_subject(subject_id: str, updates: SubjectUpdateModel):
+    database = get_db_or_503()
+    if not ObjectId.is_valid(subject_id):
+        raise HTTPException(status_code=400, detail="Invalid Subject ID")
+    update_data = {k: v for k, v in updates.model_dump(exclude_unset=True).items()}
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No fields provided for update")
+    result = await database["subjects"].update_one(
+        {"_id": ObjectId(subject_id)},
+        {"$set": update_data}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Subject not found")
+    updated = await database["subjects"].find_one({"_id": ObjectId(subject_id)})
+    return subject_helper(updated)
+
 @api_router.delete("/subjects/{subject_id}", tags=["Subjects"])
 async def delete_subject(subject_id: str):
     database = get_db_or_503()
@@ -389,6 +427,41 @@ async def create_schedule(item: ScheduleModel):
     result = await database["schedule"].insert_one(item_dict)
     created = await database["schedule"].find_one({"_id": result.inserted_id})
     return schedule_helper(created)
+
+@api_router.post("/schedule/bulk", status_code=status.HTTP_201_CREATED, tags=["Schedule"])
+async def create_schedule_bulk(payload: ScheduleBulkModel):
+    database = get_db_or_503()
+    if payload.replaceDates:
+        await database["schedule"].delete_many({"date": {"$in": payload.replaceDates}})
+    if not payload.items:
+        return []
+    now = datetime.now(timezone.utc)
+    docs = []
+    for item in payload.items:
+        doc = item.model_dump()
+        doc["createdAt"] = now
+        docs.append(doc)
+    result = await database["schedule"].insert_many(docs)
+    created_docs = []
+    cursor = database["schedule"].find({"_id": {"$in": result.inserted_ids}}).sort("date", 1)
+    async for doc in cursor:
+        created_docs.append(schedule_helper(doc))
+    return created_docs
+
+@api_router.patch("/schedule/{schedule_id}/toggle", tags=["Schedule"])
+async def toggle_schedule(schedule_id: str):
+    database = get_db_or_503()
+    if not ObjectId.is_valid(schedule_id):
+        raise HTTPException(status_code=400, detail="Invalid Schedule ID")
+    item = await database["schedule"].find_one({"_id": ObjectId(schedule_id)})
+    if not item:
+        raise HTTPException(status_code=404, detail="Schedule entry not found")
+    new_status = not item.get("completed", False)
+    await database["schedule"].update_one(
+        {"_id": ObjectId(schedule_id)},
+        {"$set": {"completed": new_status}}
+    )
+    return {"id": schedule_id, "completed": new_status}
 
 @api_router.put("/schedule/{schedule_id}", tags=["Schedule"])
 async def update_schedule(schedule_id: str, updates: ScheduleUpdateModel):

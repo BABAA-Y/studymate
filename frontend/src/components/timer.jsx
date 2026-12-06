@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useStudy } from "../context/studycontext";
 
 const modes = {
@@ -61,9 +62,20 @@ function playChimeSound() {
 
 function Timer() {
   const { sessions, completeSession } = useStudy();
+  const location = useLocation();
+  const launchState = location.state;
 
   // Load saved timer from localStorage
   const [timerState] = useState(() => {
+    if (launchState?.duration) {
+      return {
+        mode: "focus",
+        duration: launchState.duration,
+        seconds: launchState.duration * 60,
+        isRunning: false,
+      };
+    }
+
     const savedTimer = localStorage.getItem(TIMER_KEY);
     if (!savedTimer) return null;
 
@@ -83,6 +95,8 @@ function Timer() {
       return null;
     }
   });
+
+  const [activeSessionTitle] = useState(() => launchState?.title || "");
 
   // Current mode
   const [mode, setMode] = useState(timerState?.mode || "focus");
@@ -291,6 +305,8 @@ function Timer() {
             <span>
               {isRunning
                 ? `${modes[mode].shortLabel} in progress`
+                : activeSessionTitle
+                ? `Focused: ${activeSessionTitle}`
                 : "Timer Ready"}
             </span>
           </div>

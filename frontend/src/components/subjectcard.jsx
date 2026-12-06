@@ -1,5 +1,30 @@
-function SubjectCard({ subject, onDelete }) {
+function SubjectCard({ subject, onUpdate, onDelete }) {
   const progress = subject.progress || 0;
+  const difficulty = subject.difficulty || "Medium";
+
+  const difficultyStyles = {
+    Hard: "bg-red-500/10 border-red-500/30 text-red-400",
+    Medium: "bg-amber-500/10 border-amber-500/30 text-amber-400",
+    Easy: "bg-green-500/10 border-green-500/30 text-green-400",
+  };
+
+  function cycleDifficulty() {
+    if (!onUpdate) return;
+    const order = ["Easy", "Medium", "Hard"];
+    const next = order[(order.indexOf(difficulty) + 1) % order.length];
+    onUpdate(subject.id, { difficulty: next });
+  }
+
+  let examCountdown = null;
+  if (subject.examDate) {
+    const todayStr = new Date().toLocaleDateString("en-CA");
+    const target = new Date(`${subject.examDate}T00:00:00`);
+    const base = new Date(`${todayStr}T00:00:00`);
+    const diff = Math.ceil((target - base) / (1000 * 60 * 60 * 24));
+    if (!Number.isNaN(diff)) {
+      examCountdown = diff === 0 ? "Exam Today" : diff > 0 ? `Exam in ${diff}d` : `Exam ${subject.examDate}`;
+    }
+  }
 
   return (
     <div className="study-card group relative overflow-hidden bg-zinc-900 border border-zinc-800 rounded-2xl p-6 hover:-translate-y-1 hover:border-zinc-700 transition-all duration-300 shadow-sm hover:shadow-xl">
@@ -38,10 +63,29 @@ function SubjectCard({ subject, onDelete }) {
               {subject.name}
             </h3>
 
-            <p className="text-sm text-zinc-500 mt-1">
-              {subject.total}{" "}
-              {subject.total === 1 ? "task" : "tasks"}
-            </p>
+            <div className="flex flex-wrap items-center gap-2 mt-1.5">
+              <p className="text-sm text-zinc-500">
+                {subject.total}{" "}
+                {subject.total === 1 ? "task" : "tasks"}
+              </p>
+
+              <button
+                type="button"
+                onClick={cycleDifficulty}
+                title="Click to change difficulty"
+                className={`text-[10px] uppercase tracking-wider font-bold px-2 py-0.5 rounded-full border transition hover:scale-105 cursor-pointer ${
+                  difficultyStyles[difficulty] || difficultyStyles.Medium
+                }`}
+              >
+                {difficulty}
+              </button>
+
+              {examCountdown && (
+                <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-zinc-950 border border-zinc-800 text-zinc-300">
+                  {examCountdown}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 

@@ -155,9 +155,26 @@ export function StudyProvider({ children }) {
     localStorage.setItem("study-mate-subjects", JSON.stringify(subjects));
   }, [subjects]);
 
-  async function addSubject(name) {
+  async function addSubject(subjectInput) {
+    const name = typeof subjectInput === "string" ? subjectInput : subjectInput.name;
+    const difficulty =
+      typeof subjectInput === "object" && subjectInput.difficulty
+        ? subjectInput.difficulty
+        : "Medium";
+    const examDate =
+      typeof subjectInput === "object" && subjectInput.examDate
+        ? subjectInput.examDate
+        : null;
+
     const tempId = String(Date.now());
-    const optimisticSub = { id: tempId, name, tasks: 0, progress: 0 };
+    const optimisticSub = {
+      id: tempId,
+      name,
+      tasks: 0,
+      progress: 0,
+      difficulty,
+      examDate,
+    };
     setSubjects((prev) => [...prev, optimisticSub]);
 
     try {
@@ -165,10 +182,25 @@ export function StudyProvider({ children }) {
         name,
         tasks: 0,
         progress: 0,
+        difficulty,
+        examDate,
       });
       setSubjects((prev) =>
         prev.map((s) => (s.id === tempId ? savedSub : s))
       );
+    } catch {
+      // local fallback
+    }
+  }
+
+  async function updateSubject(id, updates) {
+    setSubjects((prev) =>
+      prev.map((subject) =>
+        subject.id === id ? { ...subject, ...updates } : subject
+      )
+    );
+    try {
+      await api.updateSubject(id, updates);
     } catch {
       // local fallback
     }
@@ -199,7 +231,12 @@ export function StudyProvider({ children }) {
 
   async function addSchedule(item) {
     const tempId = String(Date.now());
-    const optimisticItem = { ...item, id: tempId };
+    const optimisticItem = {
+      completed: false,
+      isGenerated: false,
+      ...item,
+      id: tempId,
+    };
     setSchedule((prev) => [...prev, optimisticItem]);
 
     try {
@@ -209,10 +246,66 @@ export function StudyProvider({ children }) {
         date: item.date,
         startTime: item.startTime,
         endTime: item.endTime,
+        completed: Boolean(item.completed),
+        isGenerated: Boolean(item.isGenerated),
       });
       setSchedule((prev) =>
         prev.map((s) => (s.id === tempId ? savedItem : s))
       );
+    } catch {
+      // local fallback
+    }
+  }
+
+  async function addScheduleBulk(items, replaceDates = null) {
+    const baseTime = Date.now();
+    const optimisticItems = items.map((item, idx) => ({
+      completed: false,
+      isGenerated: true,
+      ...item,
+      id: `${baseTime}-${idx}`,
+    }));
+    const tempIds = new Set(optimisticItems.map((i) => i.id));
+
+    setSchedule((prev) => {
+      const filtered = replaceDates?.length
+        ? prev.filter((s) => !replaceDates.includes(s.date))
+        : prev;
+      return [...filtered, ...optimisticItems];
+    });
+
+    try {
+      const savedItems = await api.createScheduleBulk(
+        items.map((item) => ({
+          title: item.title,
+          subject: item.subject || "General",
+          date: item.date,
+          startTime: item.startTime,
+          endTime: item.endTime,
+          completed: Boolean(item.completed),
+          isGenerated: item.isGenerated ?? true,
+        })),
+        replaceDates
+      );
+      if (Array.isArray(savedItems)) {
+        setSchedule((prev) => [
+          ...prev.filter((s) => !tempIds.has(s.id)),
+          ...savedItems,
+        ]);
+      }
+    } catch {
+      // local fallback
+    }
+  }
+
+  async function toggleSchedule(id) {
+    setSchedule((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, completed: !item.completed } : item
+      )
+    );
+    try {
+      await api.toggleSchedule(id);
     } catch {
       // local fallback
     }
@@ -312,6 +405,7 @@ export function StudyProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     syncFromCloud();
 
     // Automatically re-sync whenever user returns to the tab (e.g. after modifying backend/database)
@@ -381,12 +475,15 @@ export function StudyProvider({ children }) {
         // Subjects
         subjects,
         addSubject,
+        updateSubject,
         deleteSubject,
 
         // Schedule
         schedule,
         addSchedule,
+        addScheduleBulk,
         updateSchedule,
+        toggleSchedule,
         deleteSchedule,
 
         // Timer

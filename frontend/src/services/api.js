@@ -41,12 +41,16 @@ export const api = {
   // SUBJECTS
   getSubjects: () => request("/subjects"),
   createSubject: (sub) => request("/subjects", { method: "POST", body: JSON.stringify(sub) }),
+  updateSubject: (id, updates) => request(`/subjects/${id}`, { method: "PUT", body: JSON.stringify(updates) }),
   deleteSubject: (id) => request(`/subjects/${id}`, { method: "DELETE" }),
 
   // SCHEDULE
   getSchedule: () => request("/schedule"),
   createSchedule: (item) => request("/schedule", { method: "POST", body: JSON.stringify(item) }),
+  createScheduleBulk: (items, replaceDates = null) =>
+    request("/schedule/bulk", { method: "POST", body: JSON.stringify({ items, replaceDates }) }),
   updateSchedule: (id, updates) => request(`/schedule/${id}`, { method: "PUT", body: JSON.stringify(updates) }),
+  toggleSchedule: (id) => request(`/schedule/${id}/toggle`, { method: "PATCH" }),
   deleteSchedule: (id) => request(`/schedule/${id}`, { method: "DELETE" }),
 
   // SESSIONS / TIMER
